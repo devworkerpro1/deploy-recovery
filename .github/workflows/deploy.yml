@@ -1,0 +1,56 @@
+name: Deploy
+run-name: Deploy ${{ inputs.scenario }} to ${{ inputs.region }}
+on:
+  workflow_dispatch:
+    inputs:
+      scenario:
+        description: Sim Conditions
+        type: choice
+        options: [ok, flaky, outage, total]
+      region:
+        description: Target region
+        type: choice
+        options: [primary, fallback]
+        default: primary
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      SCENARIO: ${{ inputs.scenario }}
+      REGION: ${{ inputs.region }}
+    steps:
+      - run: |
+          node - <<'JS'
+          const fs = require('fs');
+          const scenario = process.env.SCENARIO;
+          const region = process.env.REGION;
+          const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+          const log = (t) => {
+            console.log(t);
+            fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, '- ' + t + '\n');
+          };
+          function attempt(n) {
+            if (scenario === 'total') return false;
+            if (region === 'fallback') return true;
+            if (scenario === 'outage') return false;
+            if (scenario === 'flaky') return n >= 3;
+            return true;
+          }
+          (async () => {
+            log('Deploying to ' + region + ' (' + scenario + ')');
+            for (let n = 1; n <= 3; n++) {
+              if (attempt(n)) {
+                log('Attempt ' + n + ': success');
+                return;
+              }
+              log('Attempt ' + n + ': failed');
+              if (n < 3) {
+                const wait = 2 ** n;
+                log('Waiting ' + wait + 's');
+                await sleep(wait * 1000);
+              }
+            }
+            log('All attempts failed in ' + region);
+            process.exit(1);
+          })();
+          JS
